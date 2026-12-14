@@ -143,7 +143,16 @@ jobs:
           test -f "$ANDROID_AVD_HOME/clickcontrol-api35.ini"
           EMULATOR="$ANDROID_HOME/emulator/emulator"
           "$EMULATOR" -list-avds | grep -Fx "clickcontrol-api35"
-          if [ -e /dev/kvm ]; then ACCEL=(-accel on); else ACCEL=(-accel off); fi
+          if [ -e /dev/kvm ]; then
+            sudo chown "$USER":kvm /dev/kvm
+            sudo chmod 660 /dev/kvm
+            test -r /dev/kvm && test -w /dev/kvm
+            ls -l /dev/kvm
+            ACCEL=(-accel on)
+          else
+            echo "ERROR: /dev/kvm is unavailable; x86_64 emulator cannot start on this runner."
+            exit 1
+          fi
           "$EMULATOR" -avd clickcontrol-api35 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot "${ACCEL[@]}" > "$RUNNER_TEMP/clickcontrol-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           cleanup() {
