@@ -13,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -140,7 +141,16 @@ jobs:
             kill "$EMULATOR_PID" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
-          "$ADB" wait-for-device
+          if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+            cat "$RUNNER_TEMP/clickcontrol-emulator.log" || true
+            echo "ERROR: Android emulator exited before connecting to adb."
+            exit 1
+          fi
+          if ! timeout 180 "$ADB" wait-for-device; then
+            cat "$RUNNER_TEMP/clickcontrol-emulator.log" || true
+            echo "ERROR: adb did not detect the Android emulator within 180 seconds."
+            exit 1
+          fi
           BOOTED=""
           for attempt in $(seq 1 60); do
             BOOTED="$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
