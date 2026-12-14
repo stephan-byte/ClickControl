@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: clickcontrol-android-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -164,15 +168,15 @@ jobs:
             sleep 5
           done
           test "$BOOTED" = "1"
-          "$ADB" shell input keyevent 82
+          timeout 30 "$ADB" shell input keyevent 82
           APK="$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -type f -name '*.apk' -print -quit)"
           PACKAGE_ID="$(sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" "$RUNNER_TEMP/clickcontrol-apk-badging.txt")"
           test -n "$APK"
           test -n "$PACKAGE_ID"
-          "$ADB" install -r "$APK"
-          "$ADB" shell monkey -p "$PACKAGE_ID" 1
+          timeout 120 "$ADB" install -r "$APK"
+          timeout 30 "$ADB" shell monkey -p "$PACKAGE_ID" 1
           sleep 8
-          PID="$("$ADB" shell pidof "$PACKAGE_ID" | tr -d '\r')"
+          PID="$(timeout 15 "$ADB" shell pidof "$PACKAGE_ID" | tr -d '\r')"
           test -n "$PID"
-          "$ADB" shell dumpsys activity activities | grep -F "$PACKAGE_ID"
+          timeout 30 "$ADB" shell dumpsys activity activities | grep -F "$PACKAGE_ID"
           echo "PASS: package $PACKAGE_ID installed and process $PID stayed alive on Android 15 emulator."
