@@ -131,8 +131,14 @@ jobs:
           if [ ! -x "$AVDMANAGER" ]; then
             AVDMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name avdmanager -print -quit)"
           fi
+          AVD_HOME="$RUNNER_TEMP/android-avd"
+          mkdir -p "$AVD_HOME"
+          export ANDROID_AVD_HOME="$AVD_HOME"
           echo "no" | "$AVDMANAGER" create avd --force -n clickcontrol-api35 -k "system-images;android-35;google_apis;x86_64" -d pixel_2
+          "$AVDMANAGER" list avd
+          test -f "$ANDROID_AVD_HOME/clickcontrol-api35.ini"
           EMULATOR="$ANDROID_HOME/emulator/emulator"
+          "$EMULATOR" -list-avds | grep -Fx "clickcontrol-api35"
           if [ -e /dev/kvm ]; then ACCEL=(-accel on); else ACCEL=(-accel off); fi
           "$EMULATOR" -avd clickcontrol-api35 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot "${ACCEL[@]}" > "$RUNNER_TEMP/clickcontrol-emulator.log" 2>&1 &
           EMULATOR_PID=$!
