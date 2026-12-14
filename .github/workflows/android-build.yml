@@ -163,7 +163,7 @@ jobs:
           fi
           BOOTED=""
           for attempt in $(seq 1 60); do
-            BOOTED="$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            BOOTED="$(timeout 15 "$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             [ "$BOOTED" = "1" ] && break
             sleep 5
           done
