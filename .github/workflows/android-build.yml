@@ -7,12 +7,17 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: clickcontrol-android-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,7 +44,9 @@ jobs:
             echo "Android SDK license acceptance failed with status $LICENSE_STATUS."
             exit "$LICENSE_STATUS"
           fi
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Extract Android project archive
         shell: bash
@@ -117,3 +124,68 @@ jobs:
           path: '**/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
           retention-days: 14
+
+      - name: Android 15 emulator install and launch smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          test -x "$ADB"
+          AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          if [ ! -x "$AVDMANAGER" ]; then
+            AVDMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name avdmanager -print -quit)"
+          fi
+          AVD_HOME="$RUNNER_TEMP/android-avd"
+          mkdir -p "$AVD_HOME"
+          export ANDROID_AVD_HOME="$AVD_HOME"
+          echo "no" | "$AVDMANAGER" create avd --force -n clickcontrol-api35 -k "system-images;android-35;google_apis;x86_64" -d pixel_2
+          "$AVDMANAGER" list avd
+          test -f "$ANDROID_AVD_HOME/clickcontrol-api35.ini"
+          EMULATOR="$ANDROID_HOME/emulator/emulator"
+          "$EMULATOR" -list-avds | grep -Fx "clickcontrol-api35"
+          if [ -e /dev/kvm ]; then
+            sudo chown "$USER":kvm /dev/kvm
+            sudo chmod 660 /dev/kvm
+            test -r /dev/kvm && test -w /dev/kvm
+            ls -l /dev/kvm
+            ACCEL=(-accel on)
+          else
+            echo "ERROR: /dev/kvm is unavailable; x86_64 emulator cannot start on this runner."
+            exit 1
+          fi
+          "$EMULATOR" -avd clickcontrol-api35 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot "${ACCEL[@]}" > "$RUNNER_TEMP/clickcontrol-emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          cleanup() {
+            "$ADB" emu kill >/dev/null 2>&1 || true
+            kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+            cat "$RUNNER_TEMP/clickcontrol-emulator.log" || true
+            echo "ERROR: Android emulator exited before connecting to adb."
+            exit 1
+          fi
+          if ! timeout 180 "$ADB" wait-for-device; then
+            cat "$RUNNER_TEMP/clickcontrol-emulator.log" || true
+            echo "ERROR: adb did not detect the Android emulator within 180 seconds."
+            exit 1
+          fi
+          BOOTED=""
+          for attempt in $(seq 1 60); do
+            BOOTED="$(timeout 15 "$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            [ "$BOOTED" = "1" ] && break
+            sleep 5
+          done
+          test "$BOOTED" = "1"
+          timeout 30 "$ADB" shell input keyevent 82
+          APK="$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -type f -name '*.apk' -print -quit)"
+          PACKAGE_ID="$(sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" "$RUNNER_TEMP/clickcontrol-apk-badging.txt")"
+          test -n "$APK"
+          test -n "$PACKAGE_ID"
+          timeout 120 "$ADB" install -r "$APK"
+          timeout 30 "$ADB" shell monkey -p "$PACKAGE_ID" 1
+          sleep 8
+          PID="$(timeout 15 "$ADB" shell pidof "$PACKAGE_ID" | tr -d '\r')"
+          test -n "$PID"
+          timeout 30 "$ADB" shell dumpsys activity activities | grep -F "$PACKAGE_ID"
+          echo "PASS: package $PACKAGE_ID installed and process $PID stayed alive on Android 15 emulator."
